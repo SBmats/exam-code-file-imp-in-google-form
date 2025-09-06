@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Secure Quiz Portal</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 0;
+        padding: 0;
+        background: #0f172a;
+        color: #e5e7eb;
+      }
+      h1,
+      h2 {
+        margin: 0;
+        padding: 10px;
+      }
+      .timer {
+        font-size: 22px;
+        font-weight: 700;
+      }
+      #status {
+        margin: 10px 0;
+        padding: 10px;
+        border: 1px solid #334155;
+        border-radius: 8px;
+      }
+      iframe {
+        width: 100%;
+        height: 70vh;
+        border: 0;
+        margin-top: 10px;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        background: #020617f2;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 50;
+      }
+      .overlay.show {
+        display: flex;
+      }
+      .modal {
+        background: #1e293b;
+        border-radius: 12px;
+        padding: 20px;
+        max-width: 500px;
+        text-align: center;
+      }
+      button {
+        padding: 10px 16px;
+        border-radius: 8px;
+        border: 0;
+        cursor: pointer;
+        margin: 4px;
+      }
+      button.primary {
+        background: #0ea5e9;
+        color: #fff;
+      }
+      button.danger {
+        background: #ef4444;
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <div>
+      <h1>Training & Placement Department</h1>
+      <h2>AWS Mock Test-1</h2>
+      <div>Time Left: <span class="timer" id="time">50:00</span></div>
+      <div id="status">Ready</div>
+      <button id="startBtn" class="primary">Start Quiz</button>
+      <button id="fullscreenBtn">Fullscreen</button>
+      <button id="exitBtn" class="danger" disabled>End & Lock</button>
+      <iframe id="formFrame" src="about:blank"></iframe>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="modal">
+        <h2 id="overlayTitle">Time is up!</h2>
+        <p id="overlayMsg">
+          Your time has ended. The form will be submitted automatically.
+        </p>
+      </div>
+    </div>
+
+    <audio id="beep" preload="auto">
+      <source
+        src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABYAAAACAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        type="audio/wav"
+      />
+    </audio>
+
+    <script>
+      // ==== CONFIG ====
+      const EXAM_MINUTES = 50;
+      const REMINDER_MINUTES_BEFORE = 10;
+      const REMINDER_ONE_MINUTE = true;
+      const MAX_ALLOWED_SWITCHES = 1;
+      const FORM_URL =
+        "https://docs.google.com/forms/d/e/1FAIpQLScPY79HqxobT28K-ulLKnFKjVMx4KbYskwqxV8LSsXePZ3IXg/viewform?usp=header";
+
+      // ==== STATE ====
+      let started = false;
+      let endAt = null;
+      let timerId = null;
+      let switchCount = 0;
+
+      // ==== ELEMENTS ====
+      const timeEl = document.getElementById("time");
+      const statusEl = document.getElementById("status");
+      const beep = document.getElementById("beep");
+      const overlay = document.getElementById("overlay");
+      const overlayTitle = document.getElementById("overlayTitle");
+      const overlayMsg = document.getElementById("overlayMsg");
+      const frame = document.getElementById("formFrame");
+      const startBtn = document.getElementById("startBtn");
+      const fsBtn = document.getElementById("fullscreenBtn");
+      const exitBtn = document.getElementById("exitBtn");
+
+      // Block back/refresh
+      history.pushState(null, null, location.href);
+      window.onpopstate = () => history.go(1);
+      window.addEventListener("beforeunload", (e) => {
+        if (started) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
+
+      // Disable right-click, copy-paste
+      document.addEventListener("contextmenu", (e) => e.preventDefault());
+      document.addEventListener("keydown", (e) => {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          ["c", "x", "v", "p", "s"].includes(e.key.toLowerCase())
+        )
+          e.preventDefault();
+        if (["F12", "Escape"].includes(e.key)) e.preventDefault(); // Block ESC & DevTools
+      });
+
+      // Fullscreen
+      async function goFullscreen() {
+        try {
+          await document.documentElement.requestFullscreen?.();
+        } catch {}
+      }
+      function exitFullscreen() {
+        try {
+          document.exitFullscreen?.();
+        } catch {}
+      }
+
+      // Auto-submit form
+      function autoSubmitForm() {
+        try {
+          const fdoc = frame.contentDocument || frame.contentWindow.document;
+          const submitBtn = fdoc.querySelector(
+            "div[role='button'][jsname][tabindex='0']"
+          );
+          if (submitBtn) submitBtn.click();
+        } catch (e) {
+          console.warn("Auto submit failed:", e);
+        }
+      }
+
+      // Timer
+      function format(ms) {
+        const total = Math.max(0, Math.floor(ms / 1000));
+        const m = Math.floor(total / 60)
+          .toString()
+          .padStart(2, "0");
+        const s = (total % 60).toString().padStart(2, "0");
+        return `${m}:${s}`;
+      }
+      function tick() {
+        const left = endAt - Date.now();
+        timeEl.textContent = format(left);
+
+        const minsLeft = Math.ceil(left / 60000);
+        if (
+          minsLeft === REMINDER_MINUTES_BEFORE &&
+          Math.floor((left % 60000) / 1000) === 59
+        ) {
+          flash(`Reminder: ${REMINDER_MINUTES_BEFORE} minutes remaining.`);
+        }
+        if (
+          REMINDER_ONE_MINUTE &&
+          minsLeft === 1 &&
+          Math.floor((left % 60000) / 1000) === 0
+        ) {
+          flash("Reminder: 1 minute remaining.");
+        }
+
+        if (left <= 0) {
+          clearInterval(timerId);
+          lockExam(
+            "Time is up!",
+            "Your test has ended. Auto-submitting now..."
+          );
+          autoSubmitForm();
+        }
+      }
+
+      function flash(msg) {
+        statusEl.textContent = msg;
+        beep.play().catch(() => {});
+      }
+
+      // Lock exam
+      function lockExam(title, message) {
+        overlayTitle.textContent = title;
+        overlayMsg.textContent = message;
+        overlay.classList.add("show");
+        exitBtn.disabled = true;
+        frame.style.pointerEvents = "none";
+        exitFullscreen();
+      }
+
+      // Anti tab switch
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && started) {
+          switchCount++;
+          flash(
+            `⚠️ Tab switch detected! (${switchCount}/${MAX_ALLOWED_SWITCHES})`
+          );
+          if (switchCount > MAX_ALLOWED_SWITCHES) {
+            lockExam("Exam ended", "You switched tabs. Auto-submitting now...");
+            autoSubmitForm();
+          }
+        }
+      });
+
+      // Start exam
+      function start() {
+        if (started) return;
+        started = true;
+        endAt = Date.now() + EXAM_MINUTES * 60 * 1000;
+        frame.src = FORM_URL;
+        tick();
+        timerId = setInterval(tick, 250);
+        startBtn.disabled = true;
+        exitBtn.disabled = false;
+        flash("Quiz started. Good luck!");
+        goFullscreen();
+      }
+
+      startBtn.addEventListener("click", start);
+      fsBtn.addEventListener("click", goFullscreen);
+      exitBtn.addEventListener("click", () => {
+        lockExam("Exam ended", "You ended the attempt. Auto-submitting now...");
+        autoSubmitForm();
+      });
+    </script>
+  </body>
+</html>

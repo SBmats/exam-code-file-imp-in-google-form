@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Student Exam Portal</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: "Segoe UI", sans-serif;
+        background: linear-gradient(135deg, #f3f8ff, #e1ecf5);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .glass {
+        background: rgba(255, 255, 255, 0.2);
+        box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        border-radius: 20px;
+        padding: 30px;
+        margin: 20px;
+        width: 90%;
+        max-width: 700px;
+      }
+      input,
+      button,
+      select {
+        width: 100%;
+        padding: 10px;
+        margin: 10px 0;
+        border-radius: 8px;
+        border: 1px solid #ccc;
+      }
+      .question {
+        margin-top: 20px;
+      }
+      .options label {
+        display: block;
+        margin-bottom: 8px;
+        cursor: pointer;
+      }
+      .progress-bar {
+        height: 20px;
+        background: #e0e0e0;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        width: 0;
+        background: #76c7c0;
+        transition: width 0.3s ease;
+      }
+      canvas {
+        display: block;
+        margin-top: 20px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="glass">
+      <h2>Student Login</h2>
+      <input type="text" id="name" placeholder="Name" />
+      <input type="text" id="roll" placeholder="Roll No" />
+      <input type="text" id="branch" placeholder="Branch" />
+      <input type="text" id="phone" placeholder="Phone No" />
+      <input type="file" id="photo" accept="image/*" />
+      <button onclick="startExam()">Start Exam</button>
+    </div>
+
+    <div class="glass" id="examSection" style="display: none">
+      <div id="studentInfo"></div>
+      <div id="questionContainer"></div>
+      <div class="progress-bar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div id="timer"></div>
+      <button onclick="submitExam()">Submit Exam</button>
+    </div>
+
+    <div class="glass" id="resultSection" style="display: none">
+      <h2>Exam Result</h2>
+      <div id="resultData"></div>
+      <button onclick="downloadPDF()">Download PDF</button>
+      <button onclick="generateCertificate()">Download Certificate</button>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/jspdf"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database.js"></script>
+    <script>
+      const firebaseConfig = {
+        apiKey: "your-api-key",
+        authDomain: "your-domain.firebaseapp.com",
+        databaseURL: "https://your-database.firebaseio.com",
+        projectId: "your-project-id",
+        storageBucket: "your-bucket.appspot.com",
+        messagingSenderId: "your-id",
+        appId: "your-app-id",
+      };
+      firebase.initializeApp(firebaseConfig);
+      const db = firebase.database();
+
+      const questions = [
+        {
+          q: "Capital of France",
+          a: "Paris",
+          options: ["London", "Berlin", "Paris", "Rome"],
+        },
+        {
+          q: "Red Planet",
+          a: "Mars",
+          options: ["Earth", "Venus", "Mars", "Jupiter"],
+        },
+        {
+          q: "Author of Hamlet",
+          a: "William Shakespeare",
+          options: [
+            "Charles Dickens",
+            "William Shakespeare",
+            "Jane Austen",
+            "Leo Tolstoy",
+          ],
+        },
+        {
+          q: "Gas absorbed by plants",
+          a: "Carbon Dioxide",
+          options: ["Oxygen", "Carbon Dioxide", "Nitrogen", "Hydrogen"],
+        },
+        {
+          q: "Largest ocean",
+          a: "Pacific",
+          options: ["Atlantic", "Indian", "Arctic", "Pacific"],
+        },
+      ];
+      let currentIndex = 0,
+        score = 0,
+        timer;
+
+      function startExam() {
+        if (!document.fullscreenElement) {
+          document.body.requestFullscreen();
+        }
+        const name = document.getElementById("name").value;
+        const roll = document.getElementById("roll").value;
+        const phone = document.getElementById("phone").value;
+        const branch = document.getElementById("branch").value;
+
+        document.getElementById(
+          "studentInfo"
+        ).innerHTML = `<p><b>${name}</b> | Roll No: ${roll} | Phone: ${phone}</p>`;
+        document.getElementById("examSection").style.display = "block";
+        document.querySelector(".glass").style.display = "none";
+        showQuestion();
+      }
+
+      function showQuestion() {
+        const q = questions[currentIndex];
+        document.getElementById("questionContainer").innerHTML = `
+        <div class="question">
+          <h3>Q${currentIndex + 1}: ${q.q}</h3>
+          <div class="options">
+            ${q.options
+              .map(
+                (opt) =>
+                  `<label><input type="radio" name="option" value="${opt}"> ${opt}</label>`
+              )
+              .join("")}
+          </div>
+        </div>`;
+        startTimer();
+        updateProgress();
+      }
+
+      function startTimer() {
+        let timeLeft = 30;
+        clearInterval(timer);
+        timer = setInterval(() => {
+          document.getElementById("timer").innerText = `⏳ ${timeLeft}s`;
+          if (--timeLeft < 0) {
+            checkAnswer();
+          }
+        }, 1000);
+      }
+
+      function checkAnswer() {
+        clearInterval(timer);
+        const selected = document.querySelector("input[name=option]:checked");
+        if (selected && selected.value === questions[currentIndex].a) score++;
+        currentIndex++;
+        if (currentIndex < questions.length) showQuestion();
+        else showResult();
+      }
+
+      function submitExam() {
+        checkAnswer();
+      }
+
+      function updateProgress() {
+        const fill = (currentIndex / questions.length) * 100;
+        document.getElementById("progressFill").style.width = fill + "%";
+      }
+
+      function showResult() {
+        document.getElementById("examSection").style.display = "none";
+        document.getElementById("resultSection").style.display = "block";
+        document.getElementById(
+          "resultData"
+        ).innerHTML = `You scored ${score} out of ${questions.length}`;
+
+        // Save to Firebase
+        const name = document.getElementById("name").value;
+        const roll = document.getElementById("roll").value;
+        db.ref("results/" + roll).set({ name, roll, score });
+      }
+
+      function downloadPDF() {
+        const doc = new jsPDF();
+        doc.text(
+          `Result\nName: ${
+            document.getElementById("name").value
+          }\nScore: ${score}/${questions.length}`,
+          10,
+          10
+        );
+        doc.save("result.pdf");
+      }
+
+      function generateCertificate() {
+        const doc = new jsPDF();
+        doc.setFontSize(20);
+        doc.text("Certificate of Achievement", 20, 30);
+        doc.setFontSize(12);
+        doc.text(
+          `This is to certify that ${document.getElementById("name").value}`,
+          20,
+          50
+        );
+        doc.text(
+          `has successfully completed the exam with score: ${score}/${questions.length}.`,
+          20,
+          60
+        );
+        doc.text("Date: " + new Date().toLocaleDateString(), 20, 80);
+        doc.save("certificate.pdf");
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden)
+          alert("Tab switching is not allowed during the exam!");
+      });
+    </script>
+  </body>
+</html>

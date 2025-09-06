@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Student & Admin Portal — Glass UI</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://unpkg.com/mammoth/mammoth.browser.min.js"></script>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      :root {
+        --bg-1: #0ea5e9;
+        --bg-2: #22c55e;
+        --text: #0f172a;
+        --muted: #64748b;
+      }
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: Inter, system-ui;
+        background: linear-gradient(135deg, var(--bg-1), var(--bg-2));
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .container {
+        width: 100%;
+        max-width: 980px;
+      }
+      header {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 28px;
+      }
+      .brand {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .logo {
+        width: 44px;
+        height: 44px;
+        border-radius: 8px;
+        background: linear-gradient(135deg, #6ec1ff, #6ef5c4 70%, #ffd36e);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.9rem;
+        color: #0a58ca;
+      }
+      .btn {
+        background: linear-gradient(180deg, #0d6efd, #0a58ca);
+        border: none;
+        color: white;
+        padding: 10px 16px;
+        border-radius: 10px;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .btn.secondary {
+        background: transparent;
+        color: #0a58ca;
+        border: 1px solid #ccc;
+      }
+      #app {
+        margin: 0 auto;
+        padding: 28px;
+        border-radius: 14px;
+        background: #fff;
+        max-width: 760px;
+      }
+      .q-card {
+        padding: 26px 30px;
+        border-radius: 12px;
+        background: #fafafa;
+      }
+      .q-left h3 {
+        margin: 0 0 12px 0;
+        color: #0a58ca;
+        font-size: 18px;
+      }
+      .options label {
+        display: flex;
+        gap: 12px;
+        padding: 6px 12px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .info-pill {
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #eee;
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .small-btn {
+        padding: 6px 12px;
+        border-radius: 8px;
+        border: 1px solid #ccc;
+        background: #fff;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <div class="brand">
+          <div class="logo" aria-hidden>
+            <svg viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="6" width="18" height="12" rx="2" fill="white" />
+              <rect
+                x="5"
+                y="8"
+                width="6"
+                height="1.8"
+                rx="0.9"
+                fill="#6ec1ff"
+              />
+              <rect
+                x="13"
+                y="8"
+                width="6"
+                height="1.8"
+                rx="0.9"
+                fill="#ffd36e"
+              />
+            </svg>
+          </div>
+          <div>
+            <h1>Student & Admin Portal</h1>
+            <div class="muted">Per-Question Timer & Restricted Exam</div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <button class="btn" onclick="studentLogin()">Student Login</button>
+          <button class="btn secondary" onclick="adminLogin()">
+            Admin Login
+          </button>
+        </div>
+      </header>
+      <main id="app">
+        <div style="text-align: center; padding: 28px">
+          <div style="font-weight: 700; color: #0a58ca; font-size: 18px">
+            Welcome — choose Student or Admin
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      const app = document.getElementById("app");
+      function escapeHtml(s) {
+        return (s + "").replace(
+          /[&<>"']/g,
+          (m) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            }[m])
+        );
+      }
+      function csvEscape(s) {
+        return '"' + String(s || "").replace(/"/g, '""') + '"';
+      }
+
+      /* === Student === */
+      function studentLogin() {
+        app.innerHTML = `<div style="text-align:center">
+        <h2>Student Login</h2>
+        <input id="name" placeholder="Full name"/><br>
+        <input id="roll" placeholder="Roll number"/><br>
+        <input id="branch" placeholder="Branch"/><br>
+        <input id="phone" placeholder="Phone number"/><br>
+        <button class="btn" onclick="saveStudent()">Login</button></div>`;
+      }
+      function saveStudent() {
+        const s = {
+          name: document.getElementById("name").value || "Unknown",
+          roll:
+            document.getElementById("roll").value ||
+            "R" + Date.now().toString().slice(-5),
+          branch: document.getElementById("branch").value || "",
+          phone: document.getElementById("phone").value || "",
+        };
+        localStorage.setItem("currentStudent", JSON.stringify(s));
+        studentDashboard();
+      }
+      function studentDashboard() {
+        const s = JSON.parse(localStorage.getItem("currentStudent"));
+        if (!s) return studentLogin();
+        const results = JSON.parse(localStorage.getItem("allResults") || "[]");
+        const myResults = results.filter((r) => r.roll === s.roll);
+        const top = [...results].sort((a, b) => b.score - a.score)[0];
+        const activeBank = JSON.parse(
+          localStorage.getItem("activeBank") || "null"
+        );
+        app.innerHTML = `<div style="text-align:center">
+          <h2>Welcome ${escapeHtml(s.name)} (${escapeHtml(s.roll)})</h2>
+          ${
+            activeBank
+              ? `<button class="btn" onclick="startExam()">Start Exam (${escapeHtml(
+                  activeBank.bankName
+                )})</button>`
+              : "<p>No active question bank selected</p>"
+          }
+          <h3>Your Results</h3>
+          ${
+            myResults.length
+              ? myResults
+                  .map(
+                    (r, i) =>
+                      `<p>Attempt ${i + 1}: <strong>${r.score}/${
+                        r.total
+                      }</strong></p>`
+                  )
+                  .join("")
+              : "<p>No attempts yet.</p>"
+          }
+          <h3>Topper</h3>
+          <p>${
+            top
+              ? escapeHtml(top.name) + " - " + top.score + "/" + top.total
+              : "No data"
+          }</p>
+        </div>`;
+      }
+
+      /* === Admin === */
+      function adminLogin() {
+        app.innerHTML = `<div style="text-align:center">
+        <h2>Admin Login</h2>
+        <input id="adminPass" type="password" placeholder="Password"/>
+        <button class="btn" onclick="checkAdmin()">Login</button>
+        <div class="muted">Default pass: admin123</div></div>`;
+      }
+      function checkAdmin() {
+        if (document.getElementById("adminPass").value === "admin123") {
+          localStorage.setItem("adminLoggedIn", "1");
+          adminPanel();
+        } else alert("Wrong password");
+      }
+      function adminPanel() {
+        if (!localStorage.getItem("adminLoggedIn")) return adminLogin();
+        const allBanks = JSON.parse(
+          localStorage.getItem("questionBanks") || "[]"
+        );
+        const activeBank = JSON.parse(
+          localStorage.getItem("activeBank") || "null"
+        );
+        let banksHtml = allBanks.length
+          ? allBanks
+              .map(
+                (b, i) =>
+                  `<div><strong>${b.bankName}</strong> — ${b.questions.length} questions <button class="small-btn" onclick="selectBank(${i})">Select</button></div>`
+              )
+              .join("")
+          : "<p>No banks uploaded yet.</p>";
+        app.innerHTML = `<div style="text-align:center">
+          <h2>Admin Panel</h2>
+          <input id="docxFile" type="file" accept=".docx"/>
+          <button class="btn" onclick="uploadQuestions()">Upload Questions</button>
+          <hr><h3>Question Banks</h3>${banksHtml}
+          <p class="muted">Active bank: ${
+            activeBank
+              ? "<strong>" + escapeHtml(activeBank.bankName) + "</strong>"
+              : "None"
+          }</p>
+        </div>`;
+      }
+      async function uploadQuestions() {
+        const f = document.getElementById("docxFile").files[0];
+        if (!f) return alert("Select .docx file");
+        const bankName = prompt("Enter name for this bank:");
+        if (!bankName) return alert("Bank name required");
+        try {
+          const arr = await f.arrayBuffer();
+          const res = await mammoth.extractRawText({ arrayBuffer: arr });
+          const parts = res.value.split(/\n?\d+\.\s+/).slice(1);
+          const qList = parts
+            .map((p) => {
+              const lines = p
+                .trim()
+                .split("\n")
+                .map((l) => l.trim())
+                .filter(Boolean);
+              const q = lines[0] || "Question";
+              const opts = [];
+              for (let i = 1; i < lines.length && opts.length < 4; i++) {
+                const m = lines[i].match(/^[A-Da-d][\)\.\-:\s]+\s*(.*)$/);
+                opts.push(m ? m[1].trim() : lines[i]);
+              }
+              while (opts.length < 4) opts.push("Option");
+              const ansLine = lines.find((l) => /^answer\s*[:]/i.test(l));
+              const ans = ansLine
+                ? (ansLine.split(":")[1] || "").trim().toUpperCase().slice(0, 1)
+                : "";
+              return { question: q, options: opts, answer: ans };
+            })
+            .filter((q) => q.question);
+          const allBanks = JSON.parse(
+            localStorage.getItem("questionBanks") || "[]"
+          );
+          allBanks.push({ bankName, questions: qList });
+          localStorage.setItem("questionBanks", JSON.stringify(allBanks));
+          alert(`${qList.length} questions uploaded to "${bankName}"`);
+          adminPanel();
+        } catch (e) {
+          alert("Error parsing file");
+        }
+      }
+      function selectBank(i) {
+        const allBanks = JSON.parse(
+          localStorage.getItem("questionBanks") || "[]"
+        );
+        const chosen = allBanks[i];
+        localStorage.setItem("activeBank", JSON.stringify(chosen));
+        alert(`Selected "${chosen.bankName}"`);
+        adminPanel();
+      }
+
+      /* === Exam (with restriction only during exam) === */
+      function startExam() {
+        const s = JSON.parse(localStorage.getItem("currentStudent"));
+        const bank = JSON.parse(localStorage.getItem("activeBank") || "null");
+        if (!s) return studentLogin();
+        if (!bank) return alert("No active bank selected");
+        const qList = bank.questions;
+        if (qList.length < 50) return alert("Need 50+ questions in bank");
+
+        const exam = shuffleArray(qList).slice(0, 50);
+        let idx = 0;
+        const answers = [];
+        let timer, tLeft;
+
+        // Restrict tabs only during exam
+        let warns = 0;
+        function tabBlock() {
+          warns++;
+          if (warns === 1)
+            alert("⚠️ Warning: Do not switch tabs during the exam!");
+          else if (warns >= 2) {
+            alert("❌ You switched again. Exam submitted.");
+            finish();
+          }
+        }
+        window.addEventListener("blur", tabBlock);
+
+        renderQ();
+        function renderQ() {
+          clearInterval(timer);
+          tLeft = 30;
+          const q = exam[idx];
+          const opts = q.options
+            .map((o, i) => {
+              const l = String.fromCharCode(65 + i);
+              return `<label><input type="radio" name="opt" value="${l}"> ${l}) ${o}</label>`;
+            })
+            .join("");
+          app.innerHTML = `<div class="q-card"><h3>Q${idx + 1}. ${
+            q.question
+          }</h3><div class="options">${opts}</div><div class="next-row"><div class="info-pill">Q${
+            idx + 1
+          }/${
+            exam.length
+          }</div><div class="info-pill" id="qt">⏳30s</div><button class="btn" id="nextBtn">Next</button></div></div>`;
+          document.getElementById("nextBtn").onclick = saveAns;
+          function tick() {
+            document.getElementById("qt").textContent = `⏳ ${tLeft}s`;
+            if (tLeft <= 0) {
+              clearInterval(timer);
+              saveAns();
+            }
+            tLeft--;
+          }
+          tick();
+          timer = setInterval(tick, 1000);
+        }
+        function saveAns() {
+          clearInterval(timer);
+          const sel = document.querySelector('input[name="opt"]:checked');
+          const val = sel ? sel.value : "";
+          answers.push({
+            question: exam[idx].question,
+            selected: val,
+            correct: exam[idx].answer,
+          });
+          idx++;
+          if (idx >= exam.length) finish();
+          else renderQ();
+        }
+        function finish() {
+          clearInterval(timer);
+          window.removeEventListener("blur", tabBlock);
+          let score = 0;
+          answers.forEach((a) => {
+            if (a.selected === a.correct) score++;
+          });
+          const res = JSON.parse(localStorage.getItem("allResults") || "[]");
+          res.push({
+            ...s,
+            score,
+            total: exam.length,
+            timestamp: Date.now(),
+            details: answers,
+          });
+          localStorage.setItem("allResults", JSON.stringify(res));
+          app.innerHTML = `<div style="text-align:center"><h2>Exam Finished</h2><p>Score: ${score}/${exam.length}</p><button class="btn" onclick="studentDashboard()">Dashboard</button></div>`;
+        }
+        window.forceFinishExam = finish;
+      }
+
+      function shuffleArray(a) {
+        const arr = a.slice();
+        for (let i = arr.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+        }
+        return arr;
+      }
+
+      (function init() {
+        const s = JSON.parse(localStorage.getItem("currentStudent") || "null");
+        if (s) studentDashboard();
+      })();
+    </script>
+  </body>
+</html>

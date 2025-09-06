@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Secure Quiz Portal</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 0;
+        padding: 0;
+        background: #0f172a;
+        color: #e5e7eb;
+      }
+      h2 {
+        margin: 0;
+        padding: 10px;
+      }
+      .timer {
+        font-size: 22px;
+        font-weight: 700;
+      }
+      #status {
+        margin: 10px 0;
+        padding: 10px;
+        border: 1px solid #334155;
+        border-radius: 8px;
+      }
+      iframe {
+        width: 100%;
+        height: 70vh;
+        border: 0;
+        margin-top: 10px;
+        background: #fff;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        background: #020617f2;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 50;
+      }
+      .overlay.show {
+        display: flex;
+      }
+      .modal {
+        background: #1e293b;
+        border-radius: 12px;
+        padding: 20px;
+        max-width: 500px;
+        text-align: center;
+      }
+      button {
+        padding: 10px 16px;
+        border-radius: 8px;
+        border: 0;
+        cursor: pointer;
+        margin: 4px;
+      }
+      button.primary {
+        background: #0ea5e9;
+        color: #fff;
+      }
+      button.danger {
+        background: #ef4444;
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <div>
+      <h2>Training & Placement Department</h2>
+      <div>Time Left: <span class="timer" id="time">50:00</span></div>
+      <div id="status">Ready</div>
+      <button id="startBtn" class="primary">Start Quiz</button>
+      <button id="fullscreenBtn">Fullscreen</button>
+      <button id="exitBtn" class="danger" disabled>End & Lock</button>
+      <iframe id="formFrame" src="about:blank"></iframe>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="modal">
+        <h2 id="overlayTitle">Time is up!</h2>
+        <p id="overlayMsg">Auto-submitting your form...</p>
+      </div>
+    </div>
+
+    <audio id="beep" preload="auto">
+      <source
+        src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABYAAAACAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        type="audio/wav"
+      />
+    </audio>
+
+    <script>
+      // ==== CONFIG ====
+      const EXAM_MINUTES = 50;
+      const REMINDER_MINUTES_BEFORE = 10;
+      const REMINDER_ONE_MINUTE = true;
+      const MAX_HIDDEN_GRACE_SECONDS = 30;
+      const MAX_ALLOWED_SWITCHES = 2;
+      const END_ON_EXCESS_SWITCH = true;
+      const FORM_URL =
+        "https://docs.google.com/forms/d/e/1FAIpQLScPY79HqxobT28K-ulLKnFKjVMx4KbYskwqxV8LSsXePZ3IXg/viewform?usp=header";
+
+      // ==== STATE ====
+      let started = false;
+      let endAt = null;
+      let timerId = null;
+      let hiddenStartedAt = null;
+      let switchCount = 0;
+
+      // ==== ELEMENTS ====
+      const timeEl = document.getElementById("time");
+      const statusEl = document.getElementById("status");
+      const beep = document.getElementById("beep");
+      const overlay = document.getElementById("overlay");
+      const overlayTitle = document.getElementById("overlayTitle");
+      const overlayMsg = document.getElementById("overlayMsg");
+      const frame = document.getElementById("formFrame");
+      const startBtn = document.getElementById("startBtn");
+      const fsBtn = document.getElementById("fullscreenBtn");
+      const exitBtn = document.getElementById("exitBtn");
+
+      // Prevent Back button
+      history.pushState(null, null, location.href);
+      window.onpopstate = function () {
+        history.go(1);
+      };
+
+      // Block ESC, copy/paste, right-click
+      document.addEventListener("contextmenu", (e) => e.preventDefault());
+      document.addEventListener("copy", (e) => e.preventDefault());
+      document.addEventListener("cut", (e) => e.preventDefault());
+      document.addEventListener("paste", (e) => e.preventDefault());
+      document.addEventListener(
+        "keydown",
+        (e) => {
+          if (
+            (e.ctrlKey || e.metaKey) &&
+            ["c", "x", "v", "p", "s"].includes(e.key.toLowerCase())
+          )
+            e.preventDefault();
+          if (["F12", "Escape"].includes(e.key)) e.preventDefault();
+        },
+        true
+      );
+
+      // One Tab Only (storage event triggers on other tabs)
+      if (localStorage.getItem("quizActive")) {
+        document.body.innerHTML =
+          "<h2 style='color:red;text-align:center;'>Quiz already opened in another tab!</h2>";
+        throw new Error("Quiz already opened");
+      } else {
+        localStorage.setItem("quizActive", "true");
+        window.addEventListener("beforeunload", () =>
+          localStorage.removeItem("quizActive")
+        );
+      }
+
+      // Prevent accidental unload
+      window.addEventListener("beforeunload", (e) => {
+        if (started && !isLocked()) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
+
+      // Fullscreen helpers
+      async function goFullscreen() {
+        try {
+          await (document.documentElement.requestFullscreen?.() ||
+            document.body.requestFullscreen?.());
+        } catch {}
+      }
+      function exitFullscreen() {
+        try {
+          document.exitFullscreen?.();
+        } catch {}
+      }
+
+      // Hidden/visible tracking
+      function isLocked() {
+        return overlay.classList.contains("show");
+      }
+      function onHidden() {
+        if (!started || isLocked()) return;
+        hiddenStartedAt = Date.now();
+      }
+      function onVisible() {
+        if (!started || isLocked()) return;
+        if (hiddenStartedAt) {
+          const hiddenFor = Math.floor((Date.now() - hiddenStartedAt) / 1000);
+          hiddenStartedAt = null;
+          if (hiddenFor > MAX_HIDDEN_GRACE_SECONDS) {
+            switchCount++;
+            flash(
+              `You left the quiz for ${hiddenFor}s. (${switchCount}/${MAX_ALLOWED_SWITCHES})`,
+              true
+            );
+            if (END_ON_EXCESS_SWITCH && switchCount > MAX_ALLOWED_SWITCHES) {
+              autoSubmit("Exam locked", "You left the quiz too many times.");
+            }
+          } else {
+            flash(`Short interruption (${hiddenFor}s) ignored.`, false);
+          }
+        }
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) onHidden();
+        else onVisible();
+      });
+      window.addEventListener("blur", onHidden);
+      window.addEventListener("focus", onVisible);
+
+      // Timer helpers
+      function format(ms) {
+        const total = Math.max(0, Math.floor(ms / 1000));
+        const m = Math.floor(total / 60)
+          .toString()
+          .padStart(2, "0");
+        const s = (total % 60).toString().padStart(2, "0");
+        return `${m}:${s}`;
+      }
+
+      function flash(msg, danger = false) {
+        statusEl.textContent = msg;
+        statusEl.style.borderColor = danger ? "#7f1d1d" : "#334155";
+        statusEl.style.color = danger ? "#fecaca" : "#cbd5e1";
+        try {
+          beep.currentTime = 0;
+          beep.play().catch(() => {});
+        } catch {}
+        if (navigator.vibrate)
+          navigator.vibrate(danger ? [200, 100, 200] : 100);
+      }
+
+      function tick() {
+        const left = endAt - Date.now();
+        timeEl.textContent = format(left);
+
+        const minsLeft = Math.ceil(left / 60000);
+        if (
+          minsLeft === REMINDER_MINUTES_BEFORE &&
+          Math.floor((left % 60000) / 1000) === 59
+        ) {
+          flash(`Reminder: ${REMINDER_MINUTES_BEFORE} minutes remaining.`);
+        }
+        if (
+          REMINDER_ONE_MINUTE &&
+          minsLeft === 1 &&
+          Math.floor((left % 60000) / 1000) === 0
+        ) {
+          flash("Reminder: 1 minute remaining. Prepare to submit.");
+        }
+
+        if (left <= 0) {
+          clearInterval(timerId);
+          timerId = null;
+          autoSubmit("Time is up!", "Auto-submitting your form now.");
+        }
+      }
+
+      // Start + Auto Submit
+      function start() {
+        if (started) return;
+        started = true;
+        endAt = Date.now() + EXAM_MINUTES * 60 * 1000;
+        frame.src = FORM_URL;
+        tick();
+        timerId = setInterval(tick, 250);
+        startBtn.disabled = true;
+        exitBtn.disabled = false;
+        flash("Quiz started. Good luck!");
+        goFullscreen();
+      }
+
+      function autoSubmit(title, message) {
+        overlayTitle.textContent = title;
+        overlayMsg.textContent = message;
+        overlay.classList.add("show");
+        exitBtn.disabled = true;
+        try {
+          // Submit Google Form inside iframe automatically
+          const formDoc = frame.contentWindow.document;
+          const submitBtn = formDoc.querySelector("form [type=submit]");
+          if (submitBtn) submitBtn.click();
+        } catch (e) {
+          console.warn("Auto-submit may be blocked by cross-origin:", e);
+        }
+        frame.style.pointerEvents = "none";
+        frame.style.filter = "grayscale(0.3)";
+        exitFullscreen();
+      }
+
+      // Event bindings
+      startBtn.addEventListener("click", start);
+      fsBtn.addEventListener("click", goFullscreen);
+      exitBtn.addEventListener("click", () =>
+        autoSubmit("Exam ended", "You ended the attempt. Submitting...")
+      );
+    </script>
+  </body>
+</html>
